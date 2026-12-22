@@ -71,6 +71,14 @@ python cli.py --route Red --once
 `templates/trmnl-template.html` is built for TRMNL Framework 3.4.8 (full view). To use it, paste
 its contents into your private plugin's Markup Editor. Repeat this whenever the file changes.
 
+## Deploying with Docker
+
+```bash
+scripts/deploy.sh    # build and restart the container on foundry2.gemini
+```
+
+This never touches the server's `.env`. See [docs/DOCKER.md](docs/DOCKER.md) for setup, logs and health.
+
 ## Running as a Service
 
 **Systemd Service** (Linux):

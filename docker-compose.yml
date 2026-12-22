@@ -1,0 +1,17 @@
+services:
+  trmnl-mbta:
+    build:
+      context: .
+    image: trmnl-mbta
+    container_name: trmnl-mbta
+    restart: unless-stopped
+    init: true
+    env_file:
+      - .env
+    volumes:
+      # Route and stops: edit on the host, no rebuild needed
+      - ./config:/app/config:ro
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"

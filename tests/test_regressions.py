@@ -273,3 +273,44 @@ async def test_predictions_request_is_not_truncated(monkeypatch):
 
     await fetch_predictions("Orange")
     assert "page[limit]" not in get.call_args.kwargs["params"]
+
+
+# Rate limiting
+
+
+@pytest.mark.parametrize("retry_after, wait", [(None, 300), ("30", 300), ("900", 900)])
+def test_rejected_update_backs_off(set_now, retry_after, wait):
+    set_now(NOW)
+    limiter = display.TRMNLRateLimiter()
+    limiter.back_off(retry_after)
+    set_now(NOW + timedelta(seconds=wait - 1))
+    assert not limiter.can_update()
+    set_now(NOW + timedelta(seconds=wait))
+    assert limiter.can_update()
+
+
+def test_interval_is_kept_across_the_hour(set_now):
+    set_now(NOW.replace(minute=59))
+    limiter = display.TRMNLRateLimiter()
+    limiter.record_update()
+    set_now(NOW.replace(hour=13, minute=1))
+    assert not limiter.can_update()
+    set_now(NOW.replace(hour=13, minute=4))
+    assert limiter.can_update()
+
+
+async def test_cycle_is_skipped_while_waiting(run_cli, monkeypatch):
+    monkeypatch.setattr(cli, "get_rate_limit_status", lambda: {"can_update": False})
+    assert await cli.run_once() is False
+    cli.fetch_predictions.assert_not_awaited()
+
+
+@pytest.mark.parametrize("success", [True, False])
+async def test_heartbeat_marks_only_successful_cycles(monkeypatch, tmp_path, success):
+    heartbeat = tmp_path / "heartbeat"
+    monkeypatch.setattr(cli, "HEARTBEAT_FILE", heartbeat)
+    monkeypatch.setattr(cli, "run_once", AsyncMock(return_value=success))
+    monkeypatch.setattr(cli.asyncio, "sleep", AsyncMock(side_effect=asyncio.CancelledError))
+    with pytest.raises(asyncio.CancelledError):
+        await cli.update_loop()
+    assert heartbeat.exists() is success

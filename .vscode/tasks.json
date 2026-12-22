@@ -101,7 +101,7 @@
         {
             "label": "Docker Build",
             "type": "shell",
-            "command": "./scripts/docker-build.sh",
+            "command": "docker compose build",
             "group": "build",
             "presentation": {
                 "echo": true,
@@ -112,12 +112,9 @@
             "problemMatcher": []
         },
         {
-            "label": "Docker Deploy Dev",
+            "label": "Deploy",
             "type": "shell",
-            "command": "./scripts/docker-deploy.sh",
-            "args": [
-                "development"
-            ],
+            "command": "./scripts/deploy.sh",
             "group": "build",
             "presentation": {
                 "echo": true,

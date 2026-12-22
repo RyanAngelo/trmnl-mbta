@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 import aiohttp
 import asyncio
@@ -19,6 +19,7 @@ class TRMNLRateLimiter:
         self.hour_start = datetime.now().replace(minute=0, second=0, microsecond=0)
         self.min_interval_seconds = 3600 // max_updates_per_hour  # 300 seconds = 5 minutes
         self.last_update_time = None
+        self.blocked_until = None
     
     def can_update(self) -> bool:
         """Check if we can send an update based on rate limits."""
@@ -30,7 +31,11 @@ class TRMNLRateLimiter:
             # New hour, reset counters
             self.updates_this_hour = 0
             self.hour_start = current_hour_start
-            self.last_update_time = None
+
+        # Check if TRMNL turned us away recently
+        if self.blocked_until and now < self.blocked_until:
+            logger.debug(f"Backing off until {self.blocked_until}")
+            return False
         
         # Check if we've hit the hourly limit
         if self.updates_this_hour >= self.max_updates_per_hour:
@@ -46,6 +51,18 @@ class TRMNLRateLimiter:
         
         return True
     
+    def back_off(self, retry_after: Optional[str] = None):
+        """Pause sending after a rejected update.
+
+        Retrying every cycle could keep us over TRMNL's limit, so always wait at least the
+        normal interval, or longer if TRMNL asks for it.
+        """
+        seconds = self.min_interval_seconds
+        if retry_after and retry_after.isdigit():
+            seconds = max(seconds, int(retry_after))
+        self.blocked_until = datetime.now() + timedelta(seconds=seconds)
+        logger.info(f"Next update attempt in {seconds} seconds")
+
     def record_update(self):
         """Record that an update was sent."""
         self.updates_this_hour += 1
@@ -160,7 +177,6 @@ async def update_trmnl_display(
         # Data only: the markup lives in TRMNL's Markup Editor, and payloads are limited to 5 KB
         webhook_data = {"merge_variables": merge_variables}
         logger.info(f"Sending webhook to TRMNL with {len(merge_variables)} variables")
-        logger.info(f"Webhook URL: {TRMNL_WEBHOOK_URL}")
         logger.debug(f"Webhook data: {webhook_data}")
         
         # Log sample variables for debugging
@@ -177,13 +193,14 @@ async def update_trmnl_display(
                     logger.info("Successfully updated TRMNL display")
                     _rate_limiter.record_update()
                     return True
-                elif response.status == 429:
-                    # Rate limited - log and continue (next update is only 30 seconds away)
-                    retry_after = response.headers.get("Retry-After")
+
+                retry_after = response.headers.get("Retry-After")
+                _rate_limiter.back_off(retry_after)
+                if response.status == 429:
                     if retry_after:
-                        logger.warning(f"Rate limited by TRMNL. Retry-After: {retry_after} seconds. Will retry on next update cycle.")
+                        logger.warning(f"Rate limited by TRMNL. Retry-After: {retry_after} seconds. Will retry later.")
                     else:
-                        logger.warning("Rate limited by TRMNL. Will retry on next update cycle.")
+                        logger.warning("Rate limited by TRMNL. Will retry later.")
                 else:
                     # Try to get response body for better error information
                     try:

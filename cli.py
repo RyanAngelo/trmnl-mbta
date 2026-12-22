@@ -27,6 +27,9 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+# Touched after each successful cycle; the Docker health check watches its age
+HEARTBEAT_FILE = Path("/tmp/trmnl-mbta-heartbeat")
+
 # Global variable to track prediction changes
 _last_prediction_hash = None
 
@@ -44,6 +47,10 @@ async def run_once() -> bool:
     global _last_prediction_hash
     
     success = True
+    if not get_rate_limit_status()["can_update"]:
+        logger.info("Waiting for the next TRMNL update slot")
+        return False
+
     try:
         config = safe_load_config()
         predictions = await fetch_predictions(config.route_id)
@@ -59,7 +66,7 @@ async def run_once() -> bool:
                 _last_prediction_hash = prediction_hash
                 print("✅ Update complete - predictions changed")
             else:
-                print("⚠️  Update not sent - will retry on the next cycle (see log)")
+                print("⚠️  Update not sent - will retry (see log)")
         else:
             logger.info("Predictions unchanged, skipping display update")
             print("⏭️  Skipped update - no changes detected")
@@ -99,7 +106,8 @@ async def update_loop(interval: int = 30) -> None:
     
     while True:
         try:
-            await run_once()
+            if await run_once():
+                HEARTBEAT_FILE.touch()
         except Exception as e:
             logger.error(f"Error in update loop: {str(e)}")
             print(f"❌ Error in update loop: {str(e)}")
