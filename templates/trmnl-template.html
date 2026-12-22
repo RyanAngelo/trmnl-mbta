@@ -39,6 +39,9 @@ Stop board (no v), built by src/mbta/display.py:
   .cm-train { width: 16px; height: 14px; margin-left: -8px; overflow: visible; }
   .cm-train path { fill: #fff; stroke: #000; stroke-width: 2; }
   .cm-train.mine path { fill: #000; stroke-width: 5; }
+  .cm-map.tag-up { margin-top: 18px; } .cm-map.tag-down { margin-bottom: 18px; }
+  .cm-tag { transform: translateX(-50%); white-space: nowrap; }
+  .tag-up .cm-tag { bottom: 100%; } .tag-down .cm-tag { top: 100%; }
   .cm-up { top: 1px; } .cm-down { top: 47px; }
 </style>
 <div class="layout layout--stretch">
@@ -90,15 +93,15 @@ Stop board (no v), built by src/mbta/display.py:
     {%- capture right -%}<path d="M1 1 L15 7 L1 13 Z"/>{%- endcapture -%}
     {%- capture left -%}<path d="M15 1 L1 7 L15 13 Z"/>{%- endcapture -%}
     <div>
-      <div class="cm-map">
+      <div class="cm-map{% if m.mine %} {% if m.back %}tag-down{% else %}tag-up{% endif %}{% endif %}">
         <div class="cm-line"></div>
         {%- for i in (0..last) -%}<div class="cm-stop" style="left: {{ i | times: 100.0 | divided_by: last }}%"></div>{%- endfor -%}
         <div class="cm-me" style="left: {{ m.me }}%"></div>
         {%- for p in m.f -%}<svg class="cm-train cm-up" viewBox="0 0 16 14" style="left: {{ p }}%">{{ right }}</svg>{%- endfor -%}
         {%- for p in m.b -%}<svg class="cm-train cm-down" viewBox="0 0 16 14" style="left: {{ p }}%">{{ left }}</svg>{%- endfor -%}
-        {%- if m.mine -%}<svg class="cm-train mine {% if m.back %}cm-down{% else %}cm-up{% endif %}" viewBox="0 0 16 14" style="left: {{ m.mine }}%">{% if m.back %}{{ left }}{% else %}{{ right }}{% endif %}</svg>{%- endif -%}
+        {%- if m.mine -%}<svg class="cm-train mine {% if m.back %}cm-down{% else %}cm-up{% endif %}" viewBox="0 0 16 14" style="left: {{ m.mine }}%">{% if m.back %}{{ left }}{% else %}{{ right }}{% endif %}</svg><span class="cm-tag label" style="left: clamp(28px, {{ m.mine }}%, calc(100% - 28px))">Your train</span>{%- endif -%}
       </div>
-      <div class="cm-row"><span class="label">{{ m.from }}</span>{% if m.mine %}<span class="label">Filled = your train</span>{% endif %}<span class="label">{{ m.end }}</span></div>
+      <div class="cm-row"><span class="label">{{ m.from }}</span><span class="label">{{ m.end }}</span></div>
     </div>
     {%- endif -%}
   </div>
