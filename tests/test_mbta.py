@@ -812,7 +812,7 @@ async def test_scheduled_times_used_when_no_predictions(mock_current_time):
         stop_predictions, stop_names = await process_predictions(mock_predictions)
         assert "stop_0" in stop_predictions
         inbound_times = stop_predictions["stop_0"]["inbound"]
-        assert inbound_times == ["10:00 AM", "10:15 AM", "10:30 AM"]
+        assert inbound_times == ["10:00 AM*", "10:15 AM*", "10:30 AM*"]
 
 
 @pytest.mark.asyncio
@@ -881,8 +881,8 @@ async def test_scheduled_times_with_real_stop_id_formats(mock_current_time):
         inbound_times = oak_grove_predictions["inbound"]
         assert len(inbound_times) == 3
         assert inbound_times[0] == "10:30 AM"  # Real-time
-        assert inbound_times[1] == "11:30 AM"  # Scheduled
-        assert inbound_times[2] == "11:45 AM"  # Scheduled
+        assert inbound_times[1] == "11:30 AM*"  # Scheduled
+        assert inbound_times[2] == "11:45 AM*"  # Scheduled
 
 
 @pytest.mark.asyncio
@@ -1348,6 +1348,7 @@ async def test_cli_run_once():
         
         mock_config = AsyncMock()
         mock_config.route_id = "Orange"
+        mock_config.views = []
         mock_load_config.return_value = mock_config
         
         await run_once()
@@ -1393,6 +1394,7 @@ async def test_cli_run_once_no_changes():
         
         mock_config = AsyncMock()
         mock_config.route_id = "Orange"
+        mock_config.views = []
         mock_load_config.return_value = mock_config
         
         await run_once()
@@ -1433,6 +1435,7 @@ async def test_cli_update_display():
         
         mock_config = AsyncMock()
         mock_config.route_id = "Orange"
+        mock_config.views = []
         mock_load_config.return_value = mock_config
         
         await update_display(mock_predictions)

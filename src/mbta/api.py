@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import List, Dict, Any
 import aiohttp
 
@@ -13,6 +13,20 @@ class MBTAAPIError(RuntimeError):
 
 # API request timeout
 REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=10)  # 10 seconds timeout
+
+def service_date(now: datetime) -> date:
+    """The MBTA's service day, which runs past midnight until about 3 AM."""
+    return (now - timedelta(hours=3)).date()
+
+async def fetch_json(path: str, params: Dict[str, str]) -> Dict[str, Any]:
+    """GET from the MBTA API. Raises MBTAAPIError on an error response."""
+    async with aiohttp.ClientSession(timeout=REQUEST_TIMEOUT) as session:
+        async with session.get(
+            f"{MBTA_API_BASE}/{path}", params=params, headers=HEADERS
+        ) as response:
+            if response.status != 200:
+                raise MBTAAPIError(f"MBTA {path} request failed with status {response.status}")
+            return await response.json()
 
 async def get_stop_info(stop_id: str) -> str:
     """Get stop name from stop ID."""
@@ -84,7 +98,7 @@ async def get_scheduled_times(route_id: str) -> List[Dict[str, Any]]:
     """Fetch scheduled service times from MBTA API."""
     params = {
         "filter[route]": route_id,
-        "filter[date]": datetime.now().strftime("%Y-%m-%d"),
+        "filter[date]": service_date(datetime.now()).isoformat(),
         "sort": "departure_time",
         "include": "route,stop",
     }

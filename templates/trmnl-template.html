@@ -1,9 +1,113 @@
 {%- comment -%}
 TRMNL Framework 3.4.8, full view. Paste into the plugin's Markup Editor; TRMNL adds the
 surrounding screen and view elements.
-Variables: l = route, u = last updated, nX = stop name, iX1-iX3 and oX1-oX3 = the next
-three departures in direction columns "inbound" and "outbound", for stops X = 0-11.
+
+Commute display (v = "commute"), built by src/mbta/commute.py:
+  l route, u updated, s station, to = toward
+  h first train to catch: t time, ampm, by = leave by, live, k = next or first, w = where it is
+  n later trains (t, by, live), g frequency (t, warn), e last train tonight
+  a service status: k = ok, minor, major or unknown, t text, more = other alerts
+  c crowding: l = level 1-3 per car, front first, 0 = no data, tip
+  o other direction (to, t), m map: positions in percent, f = same direction, b = opposite
+
+Stop board (no v), built by src/mbta/display.py:
+  l route, u updated, nX = stop name, iX1-iX3 and oX1-oX3 = the next three departures in
+  direction columns "inbound" and "outbound", for stops X = 0-11
 {%- endcomment -%}
+{%- if v == "commute" -%}
+<style>
+  .cm { width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: space-between; gap: 8px; color: #000; }
+  .cm-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+  .cm-row > * { min-width: 0; }
+  .cm-band { background: #000; color: #fff; border-radius: 8px; padding: 6px 14px; }
+  .cm-band > span { color: #fff; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+  .cm-minor { background: #fff; border: 2px solid #000; }
+  .cm-minor > span { color: #000; -webkit-line-clamp: 2; }
+  .cm-main { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 28px; align-items: center; flex: 1; }
+  .cm-now { display: flex; align-items: baseline; gap: 8px; }
+  .cm-later { display: grid; grid-template-columns: repeat(2, auto); column-gap: 24px; row-gap: 4px; align-items: baseline; justify-content: start; }
+  .cm-later.one { grid-template-columns: auto; }
+  .cm-cars { display: flex; gap: 4px; align-items: flex-end; height: 26px; }
+  .cm-cars i { width: 24px; border: 2px solid #000; border-radius: 3px; box-sizing: border-box; }
+  .cm-cars .l0 { height: 8px; border-style: dotted; } .cm-cars .l1 { height: 9px; }
+  .cm-cars .l2 { height: 17px; } .cm-cars .l3 { height: 26px; background: #000; }
+  .cm-map { position: relative; height: 62px; margin: 0 14px; }
+  .cm-map > * { position: absolute; }
+  .cm-line { left: 0; right: 0; top: 29px; height: 4px; background: #000; }
+  .cm-stop { width: 10px; height: 10px; margin-left: -5px; top: 26px; border-radius: 50%; border: 2px solid #000; background: #fff; box-sizing: border-box; }
+  .cm-me { width: 24px; height: 24px; margin-left: -12px; top: 19px; border-radius: 50%; border: 5px solid #000; background: #fff; box-sizing: border-box; }
+  .cm-train { width: 16px; height: 14px; margin-left: -8px; overflow: visible; }
+  .cm-train path { fill: #fff; stroke: #000; stroke-width: 2; }
+  .cm-train.mine path { fill: #000; stroke-width: 5; }
+  .cm-up { top: 1px; } .cm-down { top: 47px; }
+</style>
+<div class="layout layout--stretch">
+  <div class="cm">
+    {%- if a.k == "major" or a.k == "minor" -%}
+    <div class="cm-band{% if a.k == "minor" %} cm-minor{% endif %}"><span class="{% if a.k == "major" %}title{% else %}title title--small{% endif %}">{{ a.t | escape }}{% if a.more > 0 %} (+{{ a.more }} more){% endif %}</span></div>
+    {%- endif -%}
+    <div class="cm-row">
+      <span class="title">{{ s }} → {{ to }}</span>
+      {%- if a.k == "ok" or a.k == "unknown" -%}<span class="label">{{ a.t }}</span>{%- endif -%}
+    </div>
+    {%- if h -%}
+    <div class="cm-main">
+      <div>
+        <div class="label label--large">{% if h.by %}Leave by{% if h.k == "first" %} for the first train{% endif %}{% elsif h.k == "first" %}First train{% else %}Next train{% endif %}</div>
+        <div class="cm-now"><span class="value value--xxxlarge value--tnums">{{ h.by | default: h.t }}</span>{% unless h.by %}<span class="title">{{ h.ampm }}</span>{% endunless %}</div>
+        {%- if h.by -%}<div class="title">for the {{ h.t }} {{ h.ampm }} train{% unless h.live %} (scheduled){% endunless %}</div>{%- elsif h.live == false -%}<div class="title">Scheduled</div>{%- endif -%}
+        {%- if h.live and h.w != "" -%}<div class="label">{{ h.w }}</div>{%- endif -%}
+      </div>
+      <div>
+        {%- if n.size > 0 -%}
+        <div class="cm-later{% unless h.by %} one{% endunless %}">
+          {%- if h.by -%}<span class="label">Or leave by</span><span class="label">Train</span>{%- else -%}<span class="label">Then</span>{%- endif -%}
+          {%- for x in n -%}
+          {%- if x.by -%}<span class="value value--small value--tnums">{{ x.by }}</span>{%- endif -%}
+          <span class="value value--small value--tnums">{{ x.t }}{% unless x.live %} <span class="label">sched.</span>{% endunless %}</span>
+          {%- endfor -%}
+        </div>
+        {%- endif -%}
+        {%- if g.t -%}<div class="{% if g.warn %}title{% else %}label{% endif %}">{{ g.t }}</div>{%- endif -%}
+        {%- if e -%}<div class="title">{{ e }}</div>{%- endif -%}
+      </div>
+    </div>
+    {%- else -%}
+    <div class="value value--small">No trains found</div>
+    {%- endif -%}
+    {%- comment -%} A major alert needs this space {%- endcomment -%}
+    {%- assign extras = c | default: o -%}
+    {%- if extras and a.k != "major" -%}
+    <div class="cm-row">
+      {%- if c -%}
+      <div class="cm-row"><span class="label">Front</span><div class="cm-cars">{% for level in c.l %}<i class="l{{ level }}"></i>{% endfor %}</div><span class="label">{{ c.tip | default: "Back" }}</span></div>
+      {%- endif -%}
+      {%- if o -%}<span class="label">To {{ o.to }}: {{ o.t | join: ", " }}</span>{%- endif -%}
+    </div>
+    {%- endif -%}
+    {%- if m -%}
+    {%- assign last = m.n | minus: 1 -%}
+    {%- capture right -%}<path d="M1 1 L15 7 L1 13 Z"/>{%- endcapture -%}
+    {%- capture left -%}<path d="M15 1 L1 7 L15 13 Z"/>{%- endcapture -%}
+    <div>
+      <div class="cm-map">
+        <div class="cm-line"></div>
+        {%- for i in (0..last) -%}<div class="cm-stop" style="left: {{ i | times: 100.0 | divided_by: last }}%"></div>{%- endfor -%}
+        <div class="cm-me" style="left: {{ m.me }}%"></div>
+        {%- for p in m.f -%}<svg class="cm-train cm-up" viewBox="0 0 16 14" style="left: {{ p }}%">{{ right }}</svg>{%- endfor -%}
+        {%- for p in m.b -%}<svg class="cm-train cm-down" viewBox="0 0 16 14" style="left: {{ p }}%">{{ left }}</svg>{%- endfor -%}
+        {%- if m.mine -%}<svg class="cm-train mine {% if m.back %}cm-down{% else %}cm-up{% endif %}" viewBox="0 0 16 14" style="left: {{ m.mine }}%">{% if m.back %}{{ left }}{% else %}{{ right }}{% endif %}</svg>{%- endif -%}
+      </div>
+      <div class="cm-row"><span class="label">{{ m.from }}</span>{% if m.mine %}<span class="label">Filled = your train</span>{% endif %}<span class="label">{{ m.end }}</span></div>
+    </div>
+    {%- endif -%}
+  </div>
+</div>
+<div class="title_bar">
+  <span class="title">{{ l }} Line</span>
+  <span class="instance">As of {{ u }}</span>
+</div>
+{%- else -%}
 {%- capture data -%}
 {{n0}}|{{i01}}|{{i02}}|{{i03}}|{{o01}}|{{o02}}|{{o03}};
 {{n1}}|{{i11}}|{{i12}}|{{i13}}|{{o11}}|{{o12}}|{{o13}};
@@ -71,5 +175,6 @@ three departures in direction columns "inbound" and "outbound", for stops X = 0-
 </div>
 <div class="title_bar">
   <span class="title">{{ title }}</span>
-  <span class="instance">Updated {{ u }}</span>
+  <span class="instance">{% if data contains "*" %}* timetable, not live &nbsp; {% endif %}Updated {{ u }}</span>
 </div>
+{%- endif -%}

@@ -16,7 +16,7 @@ def safe_save_config(config: RouteConfig):
             # Get an exclusive lock
             fcntl.flock(f.fileno(), fcntl.LOCK_EX)
             try:
-                json.dump(config.model_dump(), f, indent=2)
+                json.dump(config.model_dump(mode="json"), f, indent=2)
             finally:
                 # Release the lock
                 fcntl.flock(f.fileno(), fcntl.LOCK_UN)

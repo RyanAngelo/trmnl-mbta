@@ -16,8 +16,9 @@ if src_path not in sys.path:
     sys.path.insert(0, src_path)
 
 from mbta.api import fetch_predictions
+from mbta.commute import build_commute
 from mbta.config import safe_load_config
-from mbta.display import process_predictions, update_trmnl_display, get_rate_limit_status
+from mbta.display import process_predictions, update_trmnl_display, send_to_trmnl, get_rate_limit_status
 from mbta.models import Prediction
 
 # Configure logging
@@ -32,6 +33,9 @@ HEARTBEAT_FILE = Path("/tmp/trmnl-mbta-heartbeat")
 
 # Global variable to track prediction changes
 _last_prediction_hash = None
+
+# Content of the last commute display delivered
+_last_commute = None
 
 def calculate_prediction_hash(predictions: list[Prediction]) -> int:
     """Calculate a hash of predictions for change detection."""
@@ -53,6 +57,8 @@ async def run_once() -> bool:
 
     try:
         config = safe_load_config()
+        if config.views:
+            return await run_commute(config)
         predictions = await fetch_predictions(config.route_id)
         print(f"Got {len(predictions)} predictions for {config.route_id} line")
         
@@ -80,6 +86,22 @@ async def run_once() -> bool:
         logger.error(f"Error running once: {str(e)}")
         print(f"❌ Error: {str(e)}")
         return False
+
+async def run_commute(config) -> bool:
+    """Update the commute display. Returns False if an update was needed but not delivered."""
+    global _last_commute
+    variables = await build_commute(config)
+    content = {k: v for k, v in variables.items() if k != "u"}
+    if content == _last_commute:
+        print("⏭️  Skipped update - no changes detected")
+        return True
+    # Only remember this content once delivered, so a failed update is retried
+    if not await send_to_trmnl(variables):
+        print("⚠️  Update not sent - will retry (see log)")
+        return False
+    _last_commute = content
+    print(f"✅ Update complete - {variables['s']} toward {variables['to']}")
+    return True
 
 async def update_display(predictions: list[Prediction]) -> bool:
     """Process predictions and update the TRMNL display. Returns True if delivered."""
@@ -128,7 +150,9 @@ async def main():
     if args.route:
         config = safe_load_config()
         if args.route != config.route_id:
-            config.stops = []  # The chosen stops belong to the previous route
+            # The chosen stops and views belong to the previous route
+            config.stops = []
+            config.views = []
         config.route_id = args.route
         from mbta.config import safe_save_config
         safe_save_config(config)

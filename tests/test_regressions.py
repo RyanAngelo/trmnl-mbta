@@ -86,7 +86,14 @@ async def test_scheduled_stop_lookup_failure_does_not_crash(schedules, monkeypat
     schedules.return_value = [schedule(at(12, 20))]
     monkeypatch.setattr(display, "get_stop_info", AsyncMock(side_effect=asyncio.TimeoutError()))
     stops, _ = await display.process_predictions([prediction(at(12, 5))], "Red")
-    assert stops["stop_0"]["inbound"] == ["12:05 PM", "12:20 PM"]
+    assert stops["stop_0"]["inbound"] == ["12:05 PM", "12:20 PM*"]
+
+
+async def test_trains_ending_here_are_not_departures(schedules):
+    arriving = prediction(at(12, 5))
+    arriving.departure_time = None
+    stops, _ = await display.process_predictions([arriving], "Red")
+    assert stops["stop_0"]["inbound"] == []
 
 
 # 2. Undelivered updates must be retried
@@ -196,8 +203,8 @@ async def test_direction_mapping(schedules, route_id, zero, one):
     schedules.return_value = [schedule(at(12, 30), 0), schedule(at(12, 40), 1)]
     predictions = [prediction(at(12, 5), route_id, 0), prediction(at(12, 10), route_id, 1)]
     stops, _ = await display.process_predictions(predictions, route_id)
-    assert stops["stop_0"][zero] == ["12:05 PM", "12:30 PM"]
-    assert stops["stop_0"][one] == ["12:10 PM", "12:40 PM"]
+    assert stops["stop_0"][zero] == ["12:05 PM", "12:30 PM*"]
+    assert stops["stop_0"][one] == ["12:10 PM", "12:40 PM*"]
 
 
 # 5. Trips after midnight are kept, in order
@@ -211,7 +218,7 @@ async def test_predictions_after_midnight_are_shown(schedules, set_now):
     ]
     predictions = [prediction(at(0, 5, days=1)), prediction(at(23, 55)), prediction(at(23, 45))]
     stops, _ = await display.process_predictions(predictions, "Red")
-    assert stops["stop_0"]["inbound"] == ["11:55 PM", "12:05 AM", "12:20 AM"]
+    assert stops["stop_0"]["inbound"] == ["11:55 PM", "12:05 AM", "12:20 AM*"]
 
 
 # Chosen stops
@@ -258,7 +265,9 @@ async def test_route_override_clears_stops_only_when_route_changes(monkeypatch, 
     monkeypatch.setattr(cli, "run_once", AsyncMock(return_value=True))
     monkeypatch.setattr("sys.argv", ["cli.py", "--once", "--route", route])
     await cli.main()
-    assert json.loads(config.CONFIG_FILE.read_text()) == {"route_id": route, "stops": stops}
+    assert json.loads(config.CONFIG_FILE.read_text()) == {
+        "route_id": route, "stops": stops, "views": []
+    }
 
 
 async def test_predictions_request_is_not_truncated(monkeypatch):

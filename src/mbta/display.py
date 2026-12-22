@@ -1,3 +1,4 @@
+import json
 import logging
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
@@ -144,17 +145,25 @@ async def update_trmnl_display(
             merge_variables.setdefault(f"i{i}{j}", "")
             merge_variables.setdefault(f"o{i}{j}", "")
 
+    return await send_to_trmnl(merge_variables, format_debug_output(merge_variables, line_name))
+
+async def send_to_trmnl(merge_variables: Dict[str, Any], debug_output: Optional[str] = None) -> bool:
+    """Send merge variables to TRMNL, or log them in debug mode or while rate limited.
+
+    Returns True if they were delivered (or logged, in debug mode).
+    """
+    if debug_output is None:
+        debug_output = json.dumps(merge_variables, indent=2, ensure_ascii=False)
+
     # Check rate limiting before sending to TRMNL
     if not _rate_limiter.can_update():
         # Rate limited - fall back to debug mode
         logger.info("Rate limited - falling back to debug mode")
-        debug_output = format_debug_output(merge_variables, line_name)
         logger.info(f"Debug output:\n{debug_output}")
         return False
 
     if DEBUG_MODE:
         # In debug mode, output to console instead of sending to TRMNL
-        debug_output = format_debug_output(merge_variables, line_name)
         logger.info(f"Debug output:\n{debug_output}")
         return True
 
@@ -180,7 +189,7 @@ async def update_trmnl_display(
         logger.debug(f"Webhook data: {webhook_data}")
         
         # Log sample variables for debugging
-        sample_vars = {k: v for k, v in merge_variables.items() if k in ['l', 'u', 'c', 'n0', 'i01', 'o01']}
+        sample_vars = {k: merge_variables[k] for k in ("l", "u", "s", "h", "n0", "i01", "o01") if k in merge_variables}
         logger.info(f"Sample variables: {sample_vars}")
         
         async with aiohttp.ClientSession() as session:
@@ -373,7 +382,7 @@ async def process_predictions(
     current_time = datetime.now().astimezone()
     real_times: Dict[Tuple[str, str], List[datetime]] = {}
     for pred in predictions:
-        departure = _parse_time(pred.departure_time or pred.arrival_time)
+        departure = _parse_time(pred.departure_time)  # None where the train ends its trip
         stop_name = _stop_info_cache.get(pred.stop_id)
         if departure is None or stop_name is None or departure <= current_time:
             continue
@@ -434,10 +443,16 @@ async def process_predictions(
             departures = sorted(real_times.get(key, []))
             # Only use scheduled times later than the last real-time prediction
             latest_real_time = departures[-1] if departures else current_time
-            departures += sorted(dt for dt in scheduled.get(key, []) if dt > latest_real_time)
+            timetable = sorted(dt for dt in scheduled.get(key, []) if dt > latest_real_time)
 
             # Format last, dropping departures that would display as the same minute
             times = list(dict.fromkeys(dt.strftime("%I:%M %p") for dt in departures))
+            # Mark times that come from the timetable rather than a tracked train
+            times += [
+                f"{time}*"
+                for time in dict.fromkeys(dt.strftime("%I:%M %p") for dt in timetable)
+                if time not in times
+            ]
             stop_predictions[stop_id][direction] = times[:MAX_PREDICTIONS_PER_DIRECTION]
             logger.debug(f"{stop_name} {direction}: {stop_predictions[stop_id][direction]}")
 

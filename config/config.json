@@ -5,5 +5,18 @@
     "State",
     "Chinatown",
     "Forest Hills"
+  ],
+  "views": [
+    {
+      "station": "Oak Grove",
+      "toward": "Forest Hills",
+      "walk_minutes": 15,
+      "start": "03:00"
+    },
+    {
+      "station": "State",
+      "toward": "Oak Grove",
+      "start": "15:00"
+    }
   ]
 }

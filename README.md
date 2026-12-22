@@ -47,8 +47,25 @@ Choose the route and stops in `config/config.json`:
   "stops": ["Oak Grove", "State", "Chinatown", "Forest Hills"]
 }
 ```
+The included config also has `views`, which turn on the commute display described below.
+
 `stops` is optional and uses MBTA stop names, in display order. Six or fewer get larger text.
 Without it, the route's first 12 stops are shown. Switching route with `--route` clears it.
+
+### Commute display
+
+Add `views` to show when to leave for the next train you can catch, plus alerts, a live train map,
+gaps between trains and car crowding:
+```json
+"views": [
+  {"station": "Oak Grove", "toward": "Forest Hills", "walk_minutes": 15, "start": "03:00"},
+  {"station": "State", "toward": "Oak Grove", "start": "15:00"}
+]
+```
+- `start` is when a view takes over. After a view's last train, the first view of the day returns.
+- `walk_minutes` sets the "leave by" times. Without it, the next train is shown instead.
+- Works on the Orange, Blue and Green (`Green-B` to `Green-E`) lines. Other routes, or a config
+  without `views`, show the stop board. There, `*` marks a timetable time that isn't live.
 
 ## Usage
 
@@ -70,6 +87,7 @@ python cli.py --route Red --once
 
 `templates/trmnl-template.html` is built for TRMNL Framework 3.4.8 (full view). To use it, paste
 its contents into your private plugin's Markup Editor. Repeat this whenever the file changes.
+Paste a new version before deploying new code: it also understands the older data.
 
 ## Deploying with Docker
 

@@ -60,7 +60,7 @@ STOP_ORDER = {
     ],
     "Blue": [
         "Wonderland", "Revere Beach", "Beachmont", "Suffolk Downs", "Orient Heights",
-        "Wood Island", "Airport", "Maverick", "Bowdoin", "Government Center",
-        "State", "Aquarium", "Maverick"
+        "Wood Island", "Airport", "Maverick", "Aquarium", "State", "Government Center",
+        "Bowdoin"
     ]
-} 
+}
