@@ -22,7 +22,7 @@ def mock_current_time():
     # This ensures test data is always valid regardless of when tests are executed
     future_time = datetime.now().replace(hour=9, minute=0, second=0, microsecond=0)
     # Add 1 day to ensure it's always in the future
-    future_time = future_time.replace(day=future_time.day + 1)
+    future_time = future_time + timedelta(days=1)
     # Make it timezone-aware
     future_time = future_time.astimezone()
     return future_time
@@ -121,8 +121,7 @@ async def test_get_stop_locations(mock_mbta_stops_response):
             mock_post.assert_called_once()
         call_args = mock_post.call_args
         json_data = call_args[1]["json"]
-        assert json_data["html"] is not None
-        assert "merge_variables" in json_data
+        assert set(json_data) == {"merge_variables"}  # markup lives in TRMNL, not the payload
         assert json_data["merge_variables"]["l"] == "Orange"
         assert json_data["merge_variables"]["u"] == "2:15p"
         assert json_data["merge_variables"]["n0"] == "Oak Grove"
@@ -523,7 +522,8 @@ async def test_direction_mapping_orange_line(mock_current_time):
         "stop_oak_grove": "Oak Grove",
         "stop_malden_center": "Malden Center", 
         "stop_wellington": "Wellington"
-    }):
+    }), patch("src.mbta.display.get_stop_info"), \
+         patch("src.mbta.display.get_scheduled_times", return_value=[]):
         # Process the predictions
         stop_predictions, stop_names = await process_predictions(mock_predictions)
         
@@ -581,7 +581,8 @@ async def test_direction_mapping_consistency(mock_current_time):
     # Mock the stop info cache
     with patch("src.mbta.display._stop_info_cache", {
         "stop_alewife": "Alewife"
-    }):
+    }), patch("src.mbta.display.get_stop_info"), \
+         patch("src.mbta.display.get_scheduled_times", return_value=[]):
         # Process the predictions
         stop_predictions, stop_names = await process_predictions(red_predictions)
         
@@ -617,7 +618,8 @@ async def test_direction_mapping_edge_cases():
     # Mock the stop info cache
     with patch("src.mbta.display._stop_info_cache", {
         "stop_test": "Test Stop"
-    }):
+    }), patch("src.mbta.display.get_stop_info"), \
+         patch("src.mbta.display.get_scheduled_times", return_value=[]):
         # Process the predictions
         stop_predictions, stop_names = await process_predictions(edge_predictions)
         
@@ -1116,7 +1118,7 @@ async def test_fetch_predictions():
 @pytest.mark.asyncio
 async def test_fetch_predictions_error():
     """Test handling of API errors when fetching predictions."""
-    from src.mbta.api import fetch_predictions
+    from src.mbta.api import MBTAAPIError, fetch_predictions
     
     with patch("aiohttp.ClientSession.get") as mock_get, \
          patch("src.mbta.api.logger") as mock_logger:
@@ -1124,8 +1126,8 @@ async def test_fetch_predictions_error():
         mock_response.status = 500
         mock_get.return_value.__aenter__.return_value = mock_response
         
-        result = await fetch_predictions("Orange")
-        assert result == []
+        with pytest.raises(MBTAAPIError, match="500"):
+            await fetch_predictions("Orange")
         mock_logger.error.assert_called_once()
 
 

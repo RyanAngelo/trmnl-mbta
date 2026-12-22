@@ -1,3 +1,9 @@
 {
-  "route_id": "Orange"
+  "route_id": "Orange",
+  "stops": [
+    "Oak Grove",
+    "State",
+    "Chinatown",
+    "Forest Hills"
+  ]
 }

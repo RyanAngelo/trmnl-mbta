@@ -27,7 +27,6 @@ MBTA_API_BASE = "https://api-v3.mbta.com"
 HEADERS = {"x-api-key": MBTA_API_KEY} if MBTA_API_KEY else {}
 
 # File paths
-TEMPLATE_PATH = Path(__file__).parent.parent.parent / "templates" / "trmnl-template.html"
 CONFIG_FILE = Path(__file__).parent.parent.parent / "config" / "config.json"
 
 # Validation patterns
@@ -39,6 +38,9 @@ MAX_PREDICTIONS_PER_DIRECTION = 3  # Maximum number of predictions to show per d
 
 # Global cache for stop information (to avoid circular imports)
 _stop_info_cache = {}
+
+# Subway routes; every other supported route is a bus
+SUBWAY_ROUTES = ("Red", "Orange", "Blue", "Green-B", "Green-C", "Green-D", "Green-E")
 
 # Stop order for each line (inbound direction) - only for subway lines
 STOP_ORDER = {

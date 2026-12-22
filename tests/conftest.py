@@ -1,20 +1,15 @@
 import json
-import os
-from pathlib import Path
 
 import pytest
 
-# Test configuration file path
-TEST_CONFIG_FILE = Path(__file__).parent / "test_config.json"
-
-
 @pytest.fixture(autouse=True)
-def use_test_config():
-    """Automatically use test config for all tests."""
-    from src.mbta.constants import CONFIG_FILE
-    with pytest.MonkeyPatch().context() as m:
-        m.setattr("src.mbta.constants.CONFIG_FILE", TEST_CONFIG_FILE)
-        yield
+def use_test_config(tmp_path, monkeypatch):
+    """Give each test its own config file, so tests never touch the real config."""
+    config_file = tmp_path / "test_config.json"
+    config_file.write_text(json.dumps({"route_id": "Orange"}))
+    # The config module holds its own reference, and is loaded under both package names
+    for target in ("src.mbta.constants", "src.mbta.config", "mbta.config"):
+        monkeypatch.setattr(f"{target}.CONFIG_FILE", config_file)
 
 
 @pytest.fixture(autouse=True)

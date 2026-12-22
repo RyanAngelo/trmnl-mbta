@@ -3,10 +3,13 @@ from datetime import datetime
 from typing import List, Dict, Any
 import aiohttp
 
-from src.mbta.constants import MBTA_API_BASE, HEADERS
+from src.mbta.constants import MBTA_API_BASE, HEADERS, SUBWAY_ROUTES
 from src.mbta.models import Prediction
 
 logger = logging.getLogger(__name__)
+
+class MBTAAPIError(RuntimeError):
+    """Raised when the MBTA API returns an error response."""
 
 # API request timeout
 REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=10)  # 10 seconds timeout
@@ -61,7 +64,7 @@ async def get_route_stops(route_id: str) -> List[str]:
             stops = data.get("data", [])
             
             # For bus routes, try to get stops in sequence order
-            if route_id not in ["Red", "Orange", "Blue", "Green-B", "Green-C", "Green-D", "Green-E"]:
+            if route_id not in SUBWAY_ROUTES:
                 # This is a bus route, try to get stops with sequence information
                 try:
                     # Get stops with sequence information
@@ -115,20 +118,24 @@ async def get_scheduled_times(route_id: str) -> List[Dict[str, Any]]:
             return scheduled_times
 
 async def fetch_predictions(route_id: str) -> List[Prediction]:
-    """Fetch predictions for a route."""
+    """Fetch predictions for a route.
+
+    Raises MBTAAPIError on an error response, so that callers can tell an outage apart
+    from a route that currently has no predictions.
+    """
     url = f"{MBTA_API_BASE}/predictions"
     params = {
         "filter[route]": route_id,
         "include": "stop",
         "sort": "stop_sequence",
-        "page[limit]": 500  # Increased limit to get more predictions
+        # No page limit: it would cut off the stops at the end of the line
     }
 
     async with aiohttp.ClientSession(timeout=REQUEST_TIMEOUT) as session:
         async with session.get(url, params=params, headers=HEADERS) as response:
             if response.status != 200:
                 logger.error(f"Error fetching predictions: {response.status}")
-                return []
+                raise MBTAAPIError(f"MBTA predictions request failed with status {response.status}")
 
             data = await response.json()
             predictions = []

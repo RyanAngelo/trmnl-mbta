@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import List, Optional
 from pydantic import BaseModel, field_validator
 
 from src.mbta.constants import VALID_ROUTE_PATTERN
@@ -6,6 +6,7 @@ from src.mbta.constants import VALID_ROUTE_PATTERN
 class RouteConfig(BaseModel):
     """Configuration model for a single route"""
     route_id: str
+    stops: List[str] = []  # Stop names to show, in order; empty shows the route's first 12
 
     @field_validator("route_id")
     @classmethod

@@ -40,6 +40,16 @@ TRMNL_WEBHOOK_URL=your_trmnl_webhook_url_here
 DEBUG_MODE=false
 ```
 
+Choose the route and stops in `config/config.json`:
+```json
+{
+  "route_id": "Orange",
+  "stops": ["Oak Grove", "State", "Chinatown", "Forest Hills"]
+}
+```
+`stops` is optional and uses MBTA stop names, in display order. Six or fewer get larger text.
+Without it, the route's first 12 stops are shown. Switching route with `--route` clears it.
+
 ## Usage
 
 ```bash
@@ -55,6 +65,11 @@ python cli.py --interval 60
 # Change route
 python cli.py --route Red --once
 ```
+
+## Display Template
+
+`templates/trmnl-template.html` is built for TRMNL Framework 3.4.8 (full view). To use it, paste
+its contents into your private plugin's Markup Editor. Repeat this whenever the file changes.
 
 ## Running as a Service
 

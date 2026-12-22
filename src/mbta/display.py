@@ -1,10 +1,11 @@
 import logging
 from datetime import datetime
-from typing import Dict, List, Any, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 import aiohttp
 import asyncio
 
-from src.mbta.constants import TEMPLATE_PATH, TRMNL_WEBHOOK_URL, DEBUG_MODE, STOP_ORDER, MAX_PREDICTIONS_PER_DIRECTION, _stop_info_cache
+from src.mbta.constants import TRMNL_WEBHOOK_URL, DEBUG_MODE, STOP_ORDER, SUBWAY_ROUTES, MAX_PREDICTIONS_PER_DIRECTION, _stop_info_cache
+from src.mbta.config import safe_load_config
 from src.mbta.models import Prediction
 from src.mbta.api import get_stop_info, get_scheduled_times, get_route_stops
 
@@ -93,15 +94,12 @@ async def update_trmnl_display(
     last_updated: str,
     stop_predictions: Dict[str, Dict[str, List[str]]],
     stop_names: Dict[str, str],
-) -> None:
-    """Update the TRMNL display with new predictions."""
-    if not TEMPLATE_PATH.exists():
-        logger.error(f"Template file not found: {TEMPLATE_PATH}")
-        return
+) -> bool:
+    """Update the TRMNL display with new predictions.
 
-    with open(TEMPLATE_PATH, "r") as f:
-        template = f.read()
-
+    Returns True if the update was delivered (or logged, in debug mode), and False if it
+    was rate limited or failed and should be retried.
+    """
     # Build merge_variables object for TRMNL
     merge_variables = {
         "l": line_name,  # Line name
@@ -135,23 +133,23 @@ async def update_trmnl_display(
         logger.info("Rate limited - falling back to debug mode")
         debug_output = format_debug_output(merge_variables, line_name)
         logger.info(f"Debug output:\n{debug_output}")
-        return
+        return False
 
     if DEBUG_MODE:
         # In debug mode, output to console instead of sending to TRMNL
         debug_output = format_debug_output(merge_variables, line_name)
         logger.info(f"Debug output:\n{debug_output}")
-        return
+        return True
 
     # Send to TRMNL
     if not TRMNL_WEBHOOK_URL:
         logger.error("TRMNL_WEBHOOK_URL not set")
-        return
+        return False
     
     # Validate webhook URL format
     if not TRMNL_WEBHOOK_URL.startswith(('http://', 'https://')):
         logger.error(f"Invalid TRMNL_WEBHOOK_URL format: {TRMNL_WEBHOOK_URL}")
-        return
+        return False
     
     # Check for common TRMNL URL patterns
     if 'trmnl.com' not in TRMNL_WEBHOOK_URL and 'trmnl' not in TRMNL_WEBHOOK_URL.lower():
@@ -159,10 +157,8 @@ async def update_trmnl_display(
 
     try:
         # Log what we're sending for debugging
-        webhook_data = {
-            "html": template,
-            "merge_variables": merge_variables
-        }
+        # Data only: the markup lives in TRMNL's Markup Editor, and payloads are limited to 5 KB
+        webhook_data = {"merge_variables": merge_variables}
         logger.info(f"Sending webhook to TRMNL with {len(merge_variables)} variables")
         logger.info(f"Webhook URL: {TRMNL_WEBHOOK_URL}")
         logger.debug(f"Webhook data: {webhook_data}")
@@ -180,6 +176,7 @@ async def update_trmnl_display(
                 if response.status == 200:
                     logger.info("Successfully updated TRMNL display")
                     _rate_limiter.record_update()
+                    return True
                 elif response.status == 429:
                     # Rate limited - log and continue (next update is only 30 seconds away)
                     retry_after = response.headers.get("Retry-After")
@@ -196,6 +193,7 @@ async def update_trmnl_display(
                         logger.error(f"Error updating TRMNL display: {response.status}")
     except Exception as e:
         logger.error(f"Error sending update to TRMNL: {str(e)}")
+    return False
 
 def format_debug_output(merge_variables: Dict[str, str], line_name: str) -> str:
     """Format predictions for debug output."""
@@ -265,15 +263,56 @@ async def get_bus_stop_order(route_id: str) -> List[str]:
         logger.error(f"Error getting bus stop order for route {route_id}: {str(e)}")
         return []
 
+def get_direction(route_id: str, direction_id: int) -> str:
+    """Map an MBTA direction_id to the display's inbound/outbound columns.
+
+    Buses use 0 = Outbound, 1 = Inbound. Subway lines have compass directions instead
+    (e.g. South/North); for those, direction 0 is shown in the inbound column.
+    """
+    inbound_id = 0 if route_id in SUBWAY_ROUTES else 1
+    return "inbound" if direction_id == inbound_id else "outbound"
+
+def select_stops(route_stops: List[str], wanted: List[str]) -> List[str]:
+    """Pick the wanted stops from a route, ignoring case and unknown names.
+
+    Falls back to all of the route's stops if none match, rather than showing a blank board.
+    """
+    by_name = {name.casefold(): name for name in route_stops}
+    selected = []
+    for name in wanted:
+        match = by_name.get(name.strip().casefold())
+        if match is None:
+            logger.warning(f"Configured stop {name!r} is not on this route. Known stops: {route_stops}")
+        elif match not in selected:
+            selected.append(match)
+    return selected or route_stops
+
+def _parse_time(time_str: Optional[str]) -> Optional[datetime]:
+    """Parse an ISO time into a timezone-aware datetime, or None if missing or invalid."""
+    if not time_str:
+        return None
+    try:
+        dt = datetime.fromisoformat(time_str.replace("Z", "+00:00"))
+    except ValueError:
+        logger.warning(f"Ignoring invalid time: {time_str}")
+        return None
+    return dt if dt.tzinfo else dt.astimezone()
+
 async def process_predictions(
     predictions: List[Prediction],
+    route_id: Optional[str] = None,
+    stops: Optional[List[str]] = None,
 ) -> Tuple[Dict[str, Dict[str, List[str]]], Dict[str, str]]:
-    """Process predictions into a format suitable for display."""
+    """Process predictions into a format suitable for display.
+
+    If route_id is omitted, it comes from the predictions, or the config if there are none.
+    stops optionally limits the display to these stop names, in the given order.
+    """
     stop_predictions: Dict[str, Dict[str, List[str]]] = {}
     stop_names: Dict[str, str] = {}
 
-    # Get the route ID from the first prediction or use default
-    route_id = predictions[0].route_id if predictions else "Orange"  # Default to Orange if no predictions
+    if route_id is None:
+        route_id = predictions[0].route_id if predictions else safe_load_config().route_id
 
     # Debug: Log some sample predictions
     logger.info(f"Processing {len(predictions)} predictions for route {route_id}")
@@ -312,52 +351,47 @@ async def process_predictions(
         for stop_id, stop_name in list(_stop_info_cache.items())[:5]:  # Show first 5
             logger.info(f"  {stop_id} -> {stop_name}")
 
-    # Group predictions by stop and direction
-    stop_times = {}  # type: Dict[str, Dict[str, List[str]]]
+    # Group upcoming real-time departures by (stop name, direction). Full datetimes are kept
+    # until display formatting so trips that cross midnight compare correctly.
+    current_time = datetime.now().astimezone()
+    real_times: Dict[Tuple[str, str], List[datetime]] = {}
     for pred in predictions:
-        departure = pred.departure_time or pred.arrival_time
-        if departure:
-            stop_name = _stop_info_cache.get(pred.stop_id, "Unknown Stop")
-            if stop_name == "Unknown Stop":
-                logger.debug(f"Skipping prediction for unknown stop: {pred.stop_id}")
-                continue
-            if stop_name not in stop_times:
-                stop_times[stop_name] = {"inbound": [], "outbound": []}
-            dt = datetime.fromisoformat(departure.replace("Z", "+00:00"))
-            time_str = dt.strftime("%I:%M %p")
-            # Direction mapping: 0 = inbound (toward city), 1 = outbound (away from city)
-            direction = "inbound" if pred.direction_id == 0 else "outbound"
-            stop_times[stop_name][direction].append(time_str)
-            logger.debug(f"Added prediction: {stop_name} {direction} {time_str}")
-            
-    # Debug: Log what we found in stop_times
-    logger.info(f"Found real-time predictions for {len(stop_times)} stops: {list(stop_times.keys())}")
-    for stop_name, directions in stop_times.items():
-        logger.info(f"  {stop_name}: inbound={len(directions['inbound'])}, outbound={len(directions['outbound'])}")
-    
-    # Debug: Log what's in the stop cache
-    logger.info(f"Stop cache contains {len(_stop_info_cache)} entries")
-    for stop_id, stop_name in list(_stop_info_cache.items())[:10]:  # Show first 10
-        logger.info(f"  {stop_id} -> {stop_name}")
-            
-    # Always fetch scheduled times to fill gaps when we don't have enough real-time predictions
-    logger.info("Fetching scheduled times to supplement real-time predictions")
-    scheduled_times = await get_scheduled_times(route_id)
-    logger.info(f"Retrieved {len(scheduled_times)} scheduled times for processing")
-    
-    # Debug: Log some sample scheduled times
-    if scheduled_times:
-        sample_sched = scheduled_times[0]
-        logger.info(f"Sample scheduled time: stop_id={sample_sched.get('relationships', {}).get('stop', {}).get('data', {}).get('id')}, "
-                   f"departure_time={sample_sched.get('attributes', {}).get('departure_time')}, "
-                   f"direction_id={sample_sched.get('attributes', {}).get('direction_id')}")
-    
+        departure = _parse_time(pred.departure_time or pred.arrival_time)
+        stop_name = _stop_info_cache.get(pred.stop_id)
+        if departure is None or stop_name is None or departure <= current_time:
+            continue
+        key = (stop_name, get_direction(route_id, pred.direction_id))
+        real_times.setdefault(key, []).append(departure)
+
+    logger.info(f"Found upcoming real-time predictions for {len({name for name, _ in real_times})} stops")
+
+    # Always fetch scheduled times to fill gaps when we don't have enough real-time predictions.
+    # They are only a supplement, so a failure here must not prevent the update.
+    try:
+        scheduled_times = await get_scheduled_times(route_id)
+    except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+        logger.warning(f"Could not fetch scheduled times, using real-time predictions only: {e!r}")
+        scheduled_times = []
+
     # Get stop information for all stops in scheduled times
     if scheduled_times:
         unique_stop_ids = {schedule["relationships"]["stop"]["data"]["id"] for schedule in scheduled_times}
         logger.info(f"Loading stop information for {len(unique_stop_ids)} unique stops from scheduled times")
-        await asyncio.gather(*[get_stop_info(stop_id) for stop_id in unique_stop_ids])
-    
+        await asyncio.gather(
+            *[get_stop_info(stop_id) for stop_id in unique_stop_ids], return_exceptions=True
+        )
+
+    # Group upcoming scheduled departures the same way
+    scheduled: Dict[Tuple[str, str], List[datetime]] = {}
+    for schedule in scheduled_times:
+        attributes = schedule["attributes"]
+        departure = _parse_time(attributes.get("departure_time"))
+        stop_name = _stop_info_cache.get(schedule["relationships"]["stop"]["data"]["id"])
+        if departure is None or stop_name is None or departure <= current_time:
+            continue
+        key = (stop_name, get_direction(route_id, attributes.get("direction_id", 0)))
+        scheduled.setdefault(key, []).append(departure)
+
     # Get the ordered stops for this route
     if route_id in STOP_ORDER:
         # Use predefined stop order for subway lines
@@ -366,6 +400,9 @@ async def process_predictions(
         # For bus routes, get the stop order dynamically
         ordered_stops = await get_bus_stop_order(route_id)
 
+    if stops:
+        ordered_stops = select_stops(ordered_stops, stops)
+
     logger.info(f"Using ordered stops: {ordered_stops[:5]}...")
 
     # Process each stop in the correct order, even if there are no predictions
@@ -373,116 +410,19 @@ async def process_predictions(
         # Generate a unique stop ID for this stop
         stop_id = f"stop_{stop_idx}"
         stop_names[stop_id] = stop_name
-        stop_predictions[stop_id] = {"inbound": [], "outbound": []}
-        
+        stop_predictions[stop_id] = {}
+
         for direction in ["inbound", "outbound"]:
-            # Separate real-time and scheduled times
-            real_times = []
-            scheduled_times_list = []
-            seen_times = set()
-            
-            # Get current time for filtering
-            current_time = datetime.now().astimezone()
-            
-            # First, collect real-time times (from predictions) if they exist
-            if stop_name in stop_times:
-                for time_str in stop_times[stop_name][direction][:]:
-                    try:
-                        # Parse the time string and create a timezone-aware datetime for comparison
-                        time_obj = datetime.strptime(time_str, "%I:%M %p")
-                        # Assume the time is in the same timezone as the current date
-                        # We'll use the date from the first scheduled time if available
-                        if scheduled_times:
-                            first_scheduled = scheduled_times[0].get("attributes", {}).get("departure_time")
-                            if first_scheduled:
-                                # Extract the date from the first scheduled time
-                                scheduled_dt = datetime.fromisoformat(first_scheduled.replace("Z", "+00:00"))
-                                # Combine the date from scheduled time with the time from real-time
-                                time_obj = time_obj.replace(
-                                    year=scheduled_dt.year,
-                                    month=scheduled_dt.month,
-                                    day=scheduled_dt.day,
-                                    tzinfo=scheduled_dt.tzinfo
-                                )
-                        
-                        # Filter out past times
-                        if time_obj and time_obj <= current_time:
-                            logger.debug(f"Filtering out past time: {time_str} (current: {current_time.strftime('%I:%M %p')})")
-                            continue  # Skip past times
-                            
-                        if time_str not in seen_times:
-                            real_times.append((time_obj, time_str))
-                            seen_times.add(time_str)
-                    except ValueError:
-                        if time_str not in seen_times:
-                            real_times.append((None, time_str))
-                            seen_times.add(time_str)
-            
-            # Sort real-time - filter out None values for sorting, but keep them for display
-            real_times_with_datetime = [(t[0], t[1]) for t in real_times if t[0] is not None]
-            real_times_without_datetime = [(t[0], t[1]) for t in real_times if t[0] is None]
-            
-            # Sort times with valid datetime objects
-            real_times_sorted = sorted(real_times_with_datetime, key=lambda x: x[0])
-            # Add times without datetime at the end (they'll be sorted alphabetically)
-            real_times_sorted.extend(sorted(real_times_without_datetime, key=lambda x: x[1]))
-            
-            combined = [t[1] for t in real_times_sorted]
-            latest_real_time = real_times_sorted[-1][0] if real_times_sorted and real_times_sorted[-1][0] is not None else None
-            
-            # Now, collect scheduled times (from scheduled_times) that are later than the latest real-time AND current time
-            for schedule in scheduled_times:
-                attributes = schedule.get("attributes", {})
-                departure = attributes.get("departure_time")
-                if departure:
-                    # Get stop ID from relationships and then get stop name from cache
-                    stop_id_sched = schedule.get("relationships", {}).get("stop", {}).get("data", {}).get("id")
-                    if stop_id_sched:
-                        stop_name_sched = _stop_info_cache.get(stop_id_sched, "Unknown Stop")
-                        if stop_name_sched == stop_name:
-                            dt = datetime.fromisoformat(departure.replace("Z", "+00:00"))
-                            time_str = dt.strftime("%I:%M %p")
-                            direction_sched = "inbound" if attributes.get("direction_id", 0) == 0 else "outbound"
-                            if direction_sched == direction and time_str not in seen_times:
-                                # First, ensure the time is in the future
-                                if dt <= current_time:
-                                    logger.debug(f"Filtering out past scheduled time: {time_str} for {stop_name}")
-                                    continue  # Skip past times
-                                
-                                # Then, ensure both datetimes are timezone-aware for comparison
-                                if latest_real_time is None:
-                                    # If no real-time predictions, include future scheduled times
-                                    scheduled_times_list.append((dt, time_str))
-                                    seen_times.add(time_str)
-                                    logger.debug(f"Added scheduled time (no real-time): {time_str} for {stop_name}")
-                                elif latest_real_time.tzinfo is None:
-                                    # If latest_real_time is naive, assume it's in the same timezone as dt
-                                    latest_real_time = latest_real_time.replace(tzinfo=dt.tzinfo)
-                                    if dt > latest_real_time:
-                                        scheduled_times_list.append((dt, time_str))
-                                        seen_times.add(time_str)
-                                        logger.debug(f"Added scheduled time (after real-time): {time_str} for {stop_name}")
-                                else:
-                                    # Both are timezone-aware, compare directly
-                                    if dt > latest_real_time:
-                                        scheduled_times_list.append((dt, time_str))
-                                        seen_times.add(time_str)
-                                        logger.debug(f"Added scheduled time (after real-time): {time_str} for {stop_name}")
-            
-            # Sort scheduled times - filter out None values for sorting
-            scheduled_times_with_datetime = [(t[0], t[1]) for t in scheduled_times_list if t[0] is not None]
-            scheduled_times_without_datetime = [(t[0], t[1]) for t in scheduled_times_list if t[0] is None]
-            
-            # Sort times with valid datetime objects
-            scheduled_times_sorted = sorted(scheduled_times_with_datetime, key=lambda x: x[0])
-            # Add times without datetime at the end (they'll be sorted alphabetically)
-            scheduled_times_sorted.extend(sorted(scheduled_times_without_datetime, key=lambda x: x[1]))
-            if len(combined) < MAX_PREDICTIONS_PER_DIRECTION:
-                combined += [t[1] for t in scheduled_times_sorted[:MAX_PREDICTIONS_PER_DIRECTION-len(combined)]]
-            stop_predictions[stop_id][direction] = combined[:MAX_PREDICTIONS_PER_DIRECTION]
-            
-            # Log summary for this stop/direction
-            logger.info(f"{stop_name} {direction}: real_times={len(real_times)}, scheduled_times={len(scheduled_times_list)}, combined={combined}")
+            key = (stop_name, direction)
+            departures = sorted(real_times.get(key, []))
+            # Only use scheduled times later than the last real-time prediction
+            latest_real_time = departures[-1] if departures else current_time
+            departures += sorted(dt for dt in scheduled.get(key, []) if dt > latest_real_time)
+
+            # Format last, dropping departures that would display as the same minute
+            times = list(dict.fromkeys(dt.strftime("%I:%M %p") for dt in departures))
+            stop_predictions[stop_id][direction] = times[:MAX_PREDICTIONS_PER_DIRECTION]
+            logger.debug(f"{stop_name} {direction}: {stop_predictions[stop_id][direction]}")
 
     return stop_predictions, stop_names
 

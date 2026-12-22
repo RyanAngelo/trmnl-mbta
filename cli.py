@@ -39,10 +39,11 @@ def calculate_prediction_hash(predictions: list[Prediction]) -> int:
     ])
     return hash(str(prediction_tuples))
 
-async def run_once() -> None:
-    """Run one update cycle."""
+async def run_once() -> bool:
+    """Run one update cycle. Returns False if an update was needed but not delivered."""
     global _last_prediction_hash
     
+    success = True
     try:
         config = safe_load_config()
         predictions = await fetch_predictions(config.route_id)
@@ -52,9 +53,13 @@ async def run_once() -> None:
         prediction_hash = calculate_prediction_hash(predictions)
         
         if prediction_hash != _last_prediction_hash:
-            _last_prediction_hash = prediction_hash
-            await update_display(predictions)
-            print("✅ Update complete - predictions changed")
+            # Only remember these predictions once delivered, so a failed update is retried
+            success = await update_display(predictions)
+            if success:
+                _last_prediction_hash = prediction_hash
+                print("✅ Update complete - predictions changed")
+            else:
+                print("⚠️  Update not sent - will retry on the next cycle (see log)")
         else:
             logger.info("Predictions unchanged, skipping display update")
             print("⏭️  Skipped update - no changes detected")
@@ -62,19 +67,23 @@ async def run_once() -> None:
         # Show rate limiting status
         rate_status = get_rate_limit_status()
         print(f"📊 Rate limit: {rate_status['updates_this_hour']}/{rate_status['max_updates_per_hour']} updates this hour")
+        return success
             
     except Exception as e:
         logger.error(f"Error running once: {str(e)}")
         print(f"❌ Error: {str(e)}")
+        return False
 
-async def update_display(predictions: list[Prediction]) -> None:
-    """Process predictions and update the TRMNL display."""
+async def update_display(predictions: list[Prediction]) -> bool:
+    """Process predictions and update the TRMNL display. Returns True if delivered."""
     config = safe_load_config()
     logger.info(f"Current route config: {config.route_id}")
 
-    stop_predictions, stop_names = await process_predictions(predictions)
+    stop_predictions, stop_names = await process_predictions(
+        predictions, config.route_id, config.stops
+    )
 
-    await update_trmnl_display(
+    return await update_trmnl_display(
         line_name=config.route_id,
         last_updated=datetime.now().strftime("%I:%M %p"),
         stop_predictions=stop_predictions,
@@ -110,6 +119,8 @@ async def main():
     # Override route if specified
     if args.route:
         config = safe_load_config()
+        if args.route != config.route_id:
+            config.stops = []  # The chosen stops belong to the previous route
         config.route_id = args.route
         from mbta.config import safe_save_config
         safe_save_config(config)
@@ -118,7 +129,9 @@ async def main():
     if args.once:
         # Run once and exit
         print("🔄 Running once...")
-        await run_once()
+        if not await run_once():
+            print("❌ Update failed")
+            sys.exit(1)
         print("✅ Done")
     else:
         # Run continuous update loop
