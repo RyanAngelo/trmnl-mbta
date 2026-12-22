@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import re
 import subprocess
 
 import tomli
@@ -9,8 +10,8 @@ def read_pyproject_deps():
     with open("pyproject.toml", "rb") as f:
         pyproject = tomli.load(f)
 
-    deps = pyproject["project"]["dependencies"]
-    return deps
+    # Keep only the package names, without version specifiers
+    return [re.split(r"[^\w.-]", dep)[0] for dep in pyproject["project"]["dependencies"]]
 
 
 def get_installed_versions(packages):

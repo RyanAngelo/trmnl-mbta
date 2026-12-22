@@ -6,12 +6,11 @@ build-backend = "setuptools.build_meta"
 name = "trmnl-mbta"
 version = "0.1.0"
 description = "MBTA Schedule Display for TRMNL"
-requires-python = ">=3.7"
+requires-python = ">=3.10"
 dependencies = [
-    "requests",
-    "python-dotenv",
-    "pydantic",
-    "aiohttp",
+    "aiohttp>=3.14.4",
+    "pydantic>=2.6",
+    "python-dotenv>=1.2.2",
 ]
 
 [project.optional-dependencies]
@@ -32,7 +31,7 @@ packages = ["mbta"]
 
 [tool.black]
 line-length = 100
-target-version = ['py37']
+target-version = ['py310']
 include = '\.pyi?$'
 exclude = '''
 /(
